@@ -18,6 +18,7 @@ export function workspaceNextAction(state: { readOnly: boolean; practice?: boole
   if (state.draft) return { title: 'Review your complaint before sending', detail: 'Check dates, inserted values and any flagged edits. You choose how and when to send it.', tab: 'complaint', button: 'Review complaint' };
   if (state.plan) {
     if (state.plan.step === 0 || state.plan.step === 3 || state.plan.waitingForReply) return { title: 'Review the next date and guidance', detail: 'This plan has nothing new to send now. Check its reasons and recommended next step.', tab: 'plan', button: 'Review plan' };
+    if (state.approved && state.plan.step === 2) return { title: 'Prepare your consumer complaint', detail: 'Start with a basic complaint from your approved facts. Review it before you send it.', tab: 'complaint', button: 'Open complaint preparation' };
     if (state.approved) return { title: 'Prepare a complaint you can review', detail: 'Choose AI wording or a basic complaint from your approved facts. Nothing is sent for you.', tab: 'complaint', button: 'Choose complaint wording' };
     return { title: 'The plan needs your review', detail: 'Read the reasons and dates, then approve, request a change or reject.', tab: 'plan', button: 'Review plan' };
   }

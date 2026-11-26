@@ -14,7 +14,7 @@ The labelled invented guided tour executes the real renderer/editor/linter in pa
 These updates still need publication and a public release check; historical measured scores
 are unchanged. See [the improvement report](docs/improvements-2026-10-06.md) and
 [the reviewer brief](docs/judge-brief.md).
-Local verification passed **453 server/database tests, 126 Angular tests, both server type
+The previous local verification passed **453 server/database tests, 126 Angular tests, both server type
 checks and the production build**. No model was called by those checks.
 
 The earlier [public app](https://nivaran-ai-green.vercel.app) passed
@@ -131,6 +131,22 @@ Upload consent explains that documents/extracted facts may go to Google Gemini o
 and Google may use free-tier content to improve its products. Users should hide private details
 before upload. Public samples contain only fictional documents.
 
+### National Consumer Helpline workflow
+
+Local verification on 26 November 2026 passed **483 server and database tests, 138 Angular
+tests, both server type checks, and the production build**. The browser verification used
+synthetic data and substitute services at 360 px and 1440 px.
+
+After approval, step 2 saves a basic complaint without a model call. The user can copy the
+complaint or individual sections, open the official portal and record a filing date and optional
+docket number. The 30-day entry is an NCH follow-up target. An unresolved outcome opens
+information-only Consumer Commission guidance. The filing date, docket number, and saved
+complaint remain visible in read-only form after either NCH outcome. Optional model wording
+requires an unedited basic draft and user review. Apply migration 0014 before deploying.
+
+Run the zero-spend comparison with `npm run eval:drafts`. It reads the original corpus and saved
+live observations, then reports offline template outcomes and injected rewrite failures separately.
+
 ## Measured evaluation
 
 The corpus has twelve fictional cases and 29 generated documents. Three runs each were planned;
@@ -218,7 +234,7 @@ preserved six earlier fixtures. Later T14 fixes were tested with fakes; no new e
 
 Use **Node 22.x** (Angular is pinned to 21). From the repository root, run **npm ci**.
 
-In Supabase, enable anonymous sign-ins and apply migrations 0001 through 0012 in numeric order,
+In Supabase, enable anonymous sign-ins and apply migrations 0001 through 0014 in numeric order,
 then [supabase/seed.sql](supabase/seed.sql). The current owner confirmed these dashboard steps.
 For a fresh project, recheck guidance rather than treating its old date as a new review.
 

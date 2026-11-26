@@ -90,7 +90,7 @@ export async function advanceInvestigation(store: InvestigationStore, deps: Inve
       return await commit({ state: { ...run.agent_state, quotes_checked: true, image_quote_role: undefined }, evidence: checked.evidence, model:checked.modelId,
         facts: checked.facts, events: [{ type: 'tool_result', payload: { tool: 'check_quotes', modelId:checked.modelId, message: 'Checked source quotes and built the fact sheet.' } }] });
     }
-    if (run.agent_state.outcome_update && !run.agent_state.outcome_decision_done)
+    if ((run.agent_state.outcome_update || run.agent_state.draft_fact_review) && !run.agent_state.outcome_decision_done)
       return await commit(await outcomeStep(context));
     if (run.agent_steps >= run.max_agent_steps) return await commit({ status: 'failed', phase: 'done', error: 'Nivaran could not finish within its step limit. Your facts are saved.',
       events: [{ type: 'error', payload: { message: 'Nivaran could not finish within its step limit. Your facts are saved.' } }] });

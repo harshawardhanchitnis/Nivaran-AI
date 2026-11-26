@@ -48,4 +48,18 @@ describe('tool-free routed draft generation', () => {
     expect(args.maxOutputTokens).toBe(1400);
     expect(args.tools).toBeUndefined();
   });
+
+  it('uses a compact rewrite prompt with allowlisted placeholders and no case or private-detail data', async () => {
+    await createDraftGenerator({} as SupabaseClient, 'helpline_problem')(
+      { ladder_step: 2, summary: 'Private order MM-123456 for 9999 due 2026-10-02.' } as PlanRow,
+      { ...context, guidance: [] }, false, [], ['{{fact:merchant_name}}'],
+    );
+    const args = fake.text.mock.calls[0]![0];
+    expect(args.system).toContain('one plain-text Problem paragraph');
+    expect(args.system).not.toContain('{{you:');
+    expect(args.prompt).not.toMatch(/\d|checkedGuidance|summary/);
+    expect(JSON.parse(args.prompt).availableFactPlaceholders).toEqual(['{{fact:merchant_name}}']);
+    expect(args.maxOutputTokens).toBe(350);
+    expect(args.maxRetries).toBe(0);
+  });
 });

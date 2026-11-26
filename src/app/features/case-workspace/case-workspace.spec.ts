@@ -3,8 +3,9 @@ import { provideRouter } from '@angular/router';
 import { vi } from 'vitest';
 import { CaseWorkspaceService, type WorkspaceRows } from '../../core/case-workspace.service';
 import { CasesService } from '../../core/cases.service';
+import { ApiError } from '../../core/api.service';
 import { CaseWorkspace } from './case-workspace';
-import type { GuidanceRow, PlanRow } from '@shared/database';
+import type { DraftRow, GuidanceRow, PlanRow } from '@shared/database';
 
 const saved = {
   case: { id: 'case', title: 'Saved refund case', merchant_name: 'Fictional seller' },
@@ -69,6 +70,8 @@ describe('real case screen', () => {
   const answer = vi.fn();
   const reviewPlan = vi.fn();
   const prepareDraft = vi.fn();
+  const saveDraftEdit = vi.fn();
+  const trackHelpline = vi.fn();
   beforeEach(() => {
     vi.resetAllMocks();
     load.mockResolvedValue(saved);
@@ -81,7 +84,7 @@ describe('real case screen', () => {
         {provide:CasesService,useValue:{addReplyDocument:vi.fn()}},
         {
           provide: CaseWorkspaceService,
-          useValue: { load, sourceUrl, start, advance, answer, reviewPlan, prepareDraft },
+          useValue: { load, sourceUrl, start, advance, answer, reviewPlan, prepareDraft, saveDraftEdit, trackHelpline },
         },
       ],
     });
@@ -286,6 +289,117 @@ describe('real case screen', () => {
     expect(prepareDraft).toHaveBeenCalledExactlyOnceWith('plan','basic');
     expect(advance).not.toHaveBeenCalled();
   });
+  it('keeps the step-two complaint available during an AI outage and saves suggestions only after review', async () => {
+    const helpline = { ...proposal, ladder_step: 2, approved_at: '2026-10-02' } as const;
+    const basic: DraftRow = {
+      id: 'basic', user_id: 'owner', case_id: 'case', plan_id: 'plan', kind: 'helpline',
+      version: 1, template_md: 'Please help with my refund.', rendered_md: 'Please help with my refund.',
+      lint: { generationKind: 'code_basic', generatedOn: '2026-10-02' },
+      edited_by_user: false, created_at: '2026-10-02',
+    };
+    const suggestion = { draftId: basic.id, modelId: 'fixture-model', text: 'I would appreciate assistance with this pending refund.' };
+    load.mockResolvedValue({ ...saved, plan: helpline, guidance: [{ ...rule, applies_to_steps: [2] }] });
+    prepareDraft.mockResolvedValueOnce({ draft: basic })
+      .mockRejectedValueOnce(new ApiError(429, 'quota_exhausted', 'Daily limit reached.')).mockResolvedValueOnce({ rewrite: suggestion });
+    saveDraftEdit.mockResolvedValue({ draft: { ...basic, id: 'edited', version: 2, rendered_md: suggestion.text, edited_by_user: true } });
+    const { fixture, page } = await setup();
+    const click = async (label: string) => {
+      Array.from(page.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent?.trim() === label)!.click();
+      await fixture.whenStable();
+    };
+    page.querySelector<HTMLButtonElement>('#case-tab-complaint')!.click();
+    await fixture.whenStable();
+    expect(page.textContent).not.toContain('Suggest AI wording');
+    await click('Prepare basic complaint');
+    expect(prepareDraft).toHaveBeenNthCalledWith(1, 'plan', undefined);
+    const editor = page.querySelector<HTMLTextAreaElement>('#complaint-text')!;
+    expect(editor.value).toBe(basic.rendered_md);
+
+    await click('Suggest AI wording');
+    expect(page.textContent).toContain('Daily limit reached. You can still use your basic complaint');
+    expect(editor.value).toBe(basic.rendered_md);
+    expect(page.textContent).toContain('Showing saved version 1');
+    await click('Suggest AI wording');
+    expect(prepareDraft).toHaveBeenNthCalledWith(3, 'plan', 'rewrite');
+    expect(page.textContent).toContain(suggestion.text);
+    expect(editor.value).toBe(basic.rendered_md);
+    await click('Use in editor');
+    expect(editor.value).toBe(suggestion.text);
+    expect(page.textContent).toContain('You have unsaved edits');
+    expect(saveDraftEdit).not.toHaveBeenCalled();
+    await click('Save edits');
+    expect(saveDraftEdit).toHaveBeenCalledExactlyOnceWith({ draftId: basic.id, text: suggestion.text, userStatements: [] });
+    expect(page.textContent).toContain('Showing saved version 2');
+  });
+
+  it('reopens fact review from the stale approved plan and shows the missing amount question', async () => {
+    const helpline = { ...proposal, ladder_step: 2, approved_at: '2026-10-02' } as const;
+    load.mockResolvedValueOnce({ ...saved, plan: helpline, guidance: [{ ...rule, applies_to_steps: [2] }] })
+      .mockResolvedValue({ ...saved, plan:null,
+        run:{...saved.run,status:'waiting_for_user',phase:'investigating'},
+        questions:[{id:'refund-question',kind:'confirm',field:'refund_amount',prompt:'What value should we use for refund amount?',options:[],answer:null,answered_at:null}] });
+    prepareDraft.mockRejectedValueOnce(new ApiError(409, 'basic_facts_unavailable', 'Confirm refund amount.'))
+      .mockResolvedValueOnce({ reviewStarted:true });
+    const { fixture, page } = await setup();
+    page.querySelector<HTMLButtonElement>('#case-tab-complaint')!.click();
+    await fixture.whenStable();
+    [...page.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim()==='Prepare basic complaint')!.click();
+    await fixture.whenStable();
+    [...page.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim()==='Review complaint facts')!.click();
+    await fixture.whenStable();
+    expect(prepareDraft).toHaveBeenLastCalledWith('plan','review_facts');
+    expect(page.textContent).toContain('What value should we use for refund amount?');
+  });
+
+  it.each(['unresolved', 'resolved'] as const)(
+    'keeps the filing and saved complaint read-only after an NCH %s outcome',
+    async outcome => {
+      const plan: PlanRow = { ...proposal, ladder_step: 2, approved_at:'2026-10-02',
+        sent_on:'2026-10-04', helpline_docket:'NCH-EXAMPLE' };
+      const draft = {
+        id:'helpline-draft', case_id:'case', user_id:'owner', plan_id:plan.id, kind:'helpline',
+        version:1, template_md:'Example complaint', rendered_md:'Example complaint [E01]\n{{you:name}}',
+        lint:{}, edited_by_user:false, created_at:'2026-10-02',
+      } satisfies DraftRow;
+      const filedHelpline = { plan, draft };
+      const sentComplaint = { ...proposal, id:'old-step-one', sent_on:'2026-10-01' };
+      const initial = { ...saved, case:{ ...saved.case, status:'sent' }, plan, draft, filedHelpline,
+        sentComplaint, guidance:[{ ...rule, applies_to_steps:[2] }] };
+      load.mockResolvedValueOnce(initial).mockResolvedValue({
+        ...initial, case:{ ...saved.case, status:outcome === 'resolved' ? 'resolved' : 'plan_ready' },
+        filedHelpline:{ plan:{ ...plan, helpline_outcome:outcome }, draft },
+        run:{ ...saved.run, status:outcome === 'resolved' ? 'completed' : 'plan_ready',
+          agent_state:{ next_step:{ outcome:outcome === 'resolved' ? 'resolved' : 'ladder' } } },
+        draft:null, plan:outcome === 'resolved' ? null : { ...proposal, id:'step-three', ladder_step:3 },
+        guidance:[{ ...rule, applies_to_steps:[3] }],
+      });
+      trackHelpline.mockResolvedValue(undefined);
+      const { fixture, page } = await setup();
+      expect(page.textContent).toContain('Find the 30-day NCH follow-up date on the Complaint tab.');
+      expect(page.textContent).not.toContain('The dates are based on your recorded sent date.');
+      expect(page.querySelector('app-outcome-panel')).toBeNull();
+      page.querySelector<HTMLButtonElement>('#case-tab-complaint')!.click();
+      await fixture.whenStable();
+      [...page.querySelectorAll('button')].find(button =>
+        button.textContent?.trim() === (outcome === 'resolved' ? 'Resolved' : 'Still unresolved'))!.click();
+      await fixture.whenStable();
+
+      expect(trackHelpline).toHaveBeenCalledExactlyOnceWith(plan.id, { action:outcome });
+      expect(page.textContent).toContain(outcome === 'resolved' ? 'You recorded that the grievance was resolved.' :
+        'Review the Plan tab for information-only Consumer Commission (e-Jagriti) guidance.');
+      expect(page.textContent).not.toContain('choose whether to accept, request a change, or reject it');
+      expect(page.querySelector('app-outcome-panel')).toBeNull();
+      expect(page.querySelector('app-helpline-tracking')).toBeNull();
+      expect(page.querySelector('app-draft-editor')).toBeNull();
+      const record = page.querySelector('.filed-helpline')!;
+      expect(record.textContent).toContain('2026-10-04');
+      expect(record.textContent).toContain('NCH-EXAMPLE');
+      expect(record.querySelector('details')?.textContent).toContain('Example complaint [E01]');
+      expect(record.querySelector('details')?.textContent).toContain('[your name]');
+    },
+  );
+
   it('accepts waiting dates for an already sent step-one complaint without preparing another letter',async()=>{
     const waiting={...saved,plan:{...proposal,sent_on:'2026-10-01'},guidance:[rule]};
     load.mockResolvedValueOnce(waiting).mockResolvedValue({...waiting,plan:{...waiting.plan,approved_at:'2026-10-02'}});

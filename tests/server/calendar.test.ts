@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calendarFile } from '../../shared/calendar.js';
+import { calendarFile, helplineFollowUpDate } from '../../shared/calendar.js';
 const options = {
   planId: '11111111-1111-4111-8111-111111111111',
   title: 'Refund follow-up',
@@ -41,5 +41,28 @@ describe('browser calendar text', () => {
   });
   it('records the sent-versus-received date caveat in the downloaded file', () => {
     expect(calendarFile(options).replace(/\r\n /g, '')).toContain('receipt of the complaint');
+  });
+});
+
+describe('National Consumer Helpline follow-up dates', () => {
+  it.each([
+    ['2026-10-02', '2026-11-01'],
+    ['2026-12-20', '2027-01-19'],
+  ])('adds 30 calendar days to %s', (filedOn, date) => {
+    expect(helplineFollowUpDate(filedOn)).toBe(date);
+  });
+
+  it.each([undefined, null, '', '2026-02-30', '10/02/2026'])('rejects unavailable or invalid input %s', (filedOn) => {
+    expect(helplineFollowUpDate(filedOn)).toBeNull();
+  });
+
+  it('labels the NCH event as a follow-up and describes the 30-day target without a guarantee', () => {
+    const text = calendarFile({ ...options, dates: { nch_follow_up: '2027-01-19' } }).replace(/\r\n /g, '');
+    expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    expect(text).toContain('-nch_follow_up@nivaran');
+    expect(text).toContain('DTSTART;VALUE=DATE:20270119\r\nDTEND;VALUE=DATE:20270120');
+    expect(text).toContain('SUMMARY:National Consumer Helpline follow-up');
+    expect(text).toContain('may take up to 30 days');
+    expect(text).toContain('A remedy is not guaranteed.');
   });
 });

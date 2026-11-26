@@ -5,6 +5,7 @@ import { lintDraft } from '../../shared/draft-lint.js';
 import { HttpError } from '../http.js';
 import { assembleComplaint, basicComplaint, templateIssue } from './template.js';
 import type { TemplateIssue } from './template.js';
+import { basicComplaintFactsToCheck } from '../../shared/draft-template.js';
 export interface DraftSnapshot extends DraftRenderContext {
   guidance: GuidanceRow[];
 }
@@ -31,6 +32,7 @@ export interface DraftDependencies {
     context: DraftSnapshot,
     repair: boolean,
     issues?: readonly TemplateIssue[],
+    allowedPlaceholders?: readonly string[],
   ): Promise<{ template: string; modelId: string }>;
 }
 /** Initial generation is idempotent; only approved complaint steps can claim and spend quota. */
@@ -38,9 +40,10 @@ export async function writeDraft(
   store: DraftStore,
   deps: DraftDependencies,
   planId: string,
-  mode: 'model' | 'basic' = 'model',
+  mode?: 'model' | 'basic',
 ): Promise<DraftRow> {
   const plan = await store.getPlan(planId);
+  mode ??= plan.ladder_step === 2 ? 'basic' : 'model';
   if (!plan.approved_at || plan.rejected_at)
     throw new HttpError(409, 'plan_not_approved', 'Approve the plan before preparing a complaint.');
   if (plan.ladder_step !== 1 && plan.ladder_step !== 2)
@@ -64,11 +67,15 @@ export async function writeDraft(
     const context = await store.context(claimed, deps.today());
     let basic: string | null = null;
     if (mode === 'basic') {
-      try { basic = basicComplaint(claimed, context); }
-      catch (error) {
-        if (!(error instanceof DraftPlaceholderError)) throw error;
-        throw new HttpError(409, 'basic_facts_unavailable', 'The basic complaint needs a usable merchant, order ID, refund amount and your confirmation that the refund has not arrived. Check your facts first.');
-      }
+      const factsToCheck = basicComplaintFactsToCheck(context);
+      if (factsToCheck.length)
+        throw new HttpError(
+          409,
+          'basic_facts_unavailable',
+          'Confirm these details before preparing the complaint: ' +
+            factsToCheck.join(', ') + '. Choose Review complaint facts to continue.',
+        );
+      basic = basicComplaint(claimed, context);
     }
     const answeringModels: string[] = [];
     let issues: TemplateIssue[] = [];
@@ -88,7 +95,7 @@ export async function writeDraft(
       } catch (error) {
         if (!(error instanceof DraftPlaceholderError)) throw error;
         issues = [issue ?? 'placeholder_unavailable'];
-        if (mode === 'basic') throw new HttpError(409, 'basic_facts_unavailable', 'The basic complaint cannot use these facts yet. Check their values and source labels before preparing it.');
+        if (mode === 'basic') throw new HttpError(409, 'basic_facts_unavailable', 'Some facts or source labels cannot be used. Choose Review complaint facts to continue.');
         console.warn('[draft] template rejected', { attempt: attempt + 1, modelId: answer.modelId, issues });
         if (attempt === 0) continue;
         throw new HttpError(

@@ -39,7 +39,7 @@ describe('draft endpoints', () => {
       fake.store,
       expect.objectContaining({ generate: fake.generate }),
       id,
-      'model',
+      undefined,
     );
   });
   it('reports all-model cooldowns and daily quota separately', async () => {

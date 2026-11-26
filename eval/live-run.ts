@@ -136,7 +136,7 @@ export async function runLiveCase(client:SupabaseClient,userId:string,spec:EvalC
       // Wait before creating the generator; preserve its existing shared 45-second repair deadline.
       await pacing?.beforeStep();
       while(true) {
-        try {await writeDraft(createDraftStore(client),{today:()=>spec.today,generate:createDraftGenerator(client)},plan.data.id);break;}
+        try {await writeDraft(createDraftStore(client),{today:()=>spec.today,generate:createDraftGenerator(client)},plan.data.id,'model');break;}
         catch(error) {
           const retry=error&&typeof error==='object'&&'retryAfterMs'in error&&typeof error.retryAfterMs==='number'?error.retryAfterMs:null;
           if(!retry||!pacing)throw error;

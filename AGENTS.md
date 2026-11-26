@@ -13,19 +13,14 @@ scattered refund evidence into a source-linked fact sheet, a next step with date
 pack the user approves and sends themselves. One case type only: an online refund that is owed and
 has not arrived.
 
-## What already exists (the starter)
+## What exists now
 
-- Angular 21 app shell with lazy routes. Every product screen is a placeholder
-  (`src/app/shared/ui/planned-screen.ts`); only `/status` is real.
-- `src/app/core/`: Supabase client with anonymous sign-in, the `/api` client, the route guard.
-- `api/`: three infrastructure endpoints (`health`, `whoami`, `llm-check`). No product endpoints.
-- `server/`: HTTP helpers, auth, Supabase client factory, model provider handles.
-- `shared/`: the contract (fact fields and statuses, limits, ladder step names, API and row types).
-- `supabase/migrations/0001_init.sql`: every table, row-level security, storage rules, usage limits.
-- Tests: `tests/` (server, API, database policies) and `src/**/*.spec.ts` (Angular).
-
-There is **no** agent loop, document reader, verification, ladder, drafting, linter, evaluation or
-product UI yet. Those are the build.
+- Angular case intake, fact and source review, plans, complaint editing, printable packs, and saved runs.
+- Caller-scoped API routes and Postgres migrations for agent turns, reading, drafting, outcomes and RLS.
+- Deterministic refund ladder, template rendering, model routing and quota checks. Step 2 defaults to
+  a basic complaint, with optional wording suggestions and caller-recorded NCH filing/outcome.
+- Browser, server, PGlite policy tests and an offline corpus comparison. Historical live evaluation
+  records remain separate.
 
 ## Commands
 

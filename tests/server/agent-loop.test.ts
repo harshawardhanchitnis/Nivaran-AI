@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRunRow, CaseFactRow } from '../../shared/database.js';
 import { HttpError } from '../../server/http.js';
+import { nextStep as calculateStep } from '../../server/ladder/engine.js';
+import { buildFactSheet } from '../../server/facts/build-fact-sheet.js';
+import { actionableFields } from '../../server/agent/actions.js';
 import { advanceInvestigation, type AgentSnapshot, type InvestigationChanges, type InvestigationDependencies, type InvestigationStore } from '../../server/agent/loop.js';
 
 describe('one model-chosen investigation step', () => {
@@ -72,6 +75,48 @@ describe('one model-chosen investigation step', () => {
     await advanceInvestigation(store,deps,run.id,2);await advanceInvestigation(store,deps,run.id,3);
     expect(choose).toHaveBeenCalledTimes(2);expect(reread).toHaveBeenCalledTimes(1);expect(run.agent_steps).toBe(1);expect(run.status).toBe('waiting_for_user');
   });
+  it('pauses a written-refusal outcome when the reply conflicts with the refund amount', async () => {
+    run.agent_state.outcome_update = { plan_id: 'plan', request_id:'request', outcome: 'refused',
+      recorded_on: '2026-10-02', reply_document_id: 'reply' };
+    snapshot.documents = [{ id:'reply', read_status:'read' }] as AgentSnapshot['documents'];
+    const shown = [
+      ['refund_due_date','2026-09-24'],['merchant_name','Fictional Market'],['order_id','MK-001'],
+      ['refund_received','No'],['complaint_sent_date','2026-09-25'],['complaint_refused','Yes'],
+      ['refund_amount','9999'],['refund_amount','7999'],
+    ];
+    snapshot.evidence = shown.map(([field,value],index) => ({
+      id: String(index), field, value_text: value, source:'document', quote: value, quote_verified:true,
+      document_id: index === 7 ? 'reply' : 'merchant-message',
+    })) as AgentSnapshot['evidence'];
+    snapshot.facts = buildFactSheet(snapshot.evidence) as CaseFactRow[];
+    const decision = calculateStep(snapshot.facts, '2026-10-02');
+    expect(decision.step).toBe(2);
+    run.agent_state.next_step = { ...decision };
+    expect(actionableFields(snapshot,run)).toEqual(['refund_amount']);
+    nextStep.mockResolvedValue(decision);
+    await advanceInvestigation(store,deps,run.id,0);
+    expect(finishStep.mock.calls[0]?.[1]).toMatchObject({
+      status:'waiting_for_user', question:{kind:'conflict',field:'refund_amount'},
+    });
+    expect(finishStep.mock.calls[0]?.[1]).not.toHaveProperty('plan');
+    expect(charge).not.toHaveBeenCalled();
+  });
+
+  it('requires usable refund facts before proposing an actionable plan', () => {
+    run.agent_state.next_step = { outcome:'ladder',step:2,canDraft:true };
+    snapshot.facts = [
+      { field:'merchant_name',status:'user',value_norm:{kind:'text',value:'seller'} },
+      { field:'order_id',status:'user',value_norm:{kind:'absent',value:false} },
+      { field:'refund_amount',status:'user',value_norm:{kind:'amount',decimal:'50.00'} },
+      { field:'refund_received',status:'user',value_norm:{kind:'boolean',value:true} },
+    ].map((fact, index) => ({
+      id: String(index), case_id: run.case_id, user_id: run.user_id, value_text: null,
+      evidence_item_id: null, confirmed_by_user: false, created_at: '', updated_at: '',
+      ...fact, status: 'user' as const,
+    }));
+    expect(actionableFields(snapshot,run)).toEqual(['order_id','refund_received']);
+  });
+
   it('recomputes a recorded refund outcome without charging or choosing a model tool',async()=>{
     run.agent_state.outcome_update={plan_id:'plan',request_id:'request',outcome:'refunded',recorded_on:'2026-10-02'};
     nextStep.mockResolvedValue({outcome:'resolved',reasons:[{text:'You recorded that the refund arrived.'}],dates:{today:'2026-10-02'}});

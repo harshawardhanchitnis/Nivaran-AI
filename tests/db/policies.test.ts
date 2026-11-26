@@ -25,6 +25,7 @@ const outcomeMigration = readFileSync(path.join(here, '..', '..', 'supabase', 'm
 const budgetMigration = readFileSync(path.join(here, '..', '..', 'supabase', 'migrations', '0011_model_budget_status.sql'), 'utf8');
 const resumeMigration = readFileSync(path.join(here, '..', '..', 'supabase', 'migrations', '0012_resume_document_reading.sql'), 'utf8');
 const draftOriginMigration = readFileSync(path.join(here, '..', '..', 'supabase', 'migrations', '0013_draft_origin.sql'), 'utf8');
+const helplineMigration = readFileSync(path.join(here, '..', '..', 'supabase', 'migrations', '0014_helpline_tracking.sql'), 'utf8');
 
 const ALICE = '11111111-1111-4111-8111-111111111111';
 const BOB = '22222222-2222-4222-8222-222222222222';
@@ -82,6 +83,7 @@ beforeAll(async () => {
   await db.exec(budgetMigration);
   await db.exec(resumeMigration);
   await db.exec(draftOriginMigration);
+  await db.exec(helplineMigration);
   await db.query('insert into auth.users (id) values ($1), ($2)', [ALICE, BOB]);
   await db.exec(`
     insert into public.guidance (id, title, body, source_name, source_url, checked_on)
@@ -720,5 +722,101 @@ describe('case deletion cascade',()=>{
         expect((await db.query('select id from public.cases where id=$1',[keep])).rows).toHaveLength(1);
       });
     }finally{await db.exec('rollback');}
+  });
+});
+
+describe('helpline tracking, fact review and rewrite claims', () => {
+  const first = '44444444-4444-4444-8444-444444444444';
+  const second = '55555555-5555-4555-8555-555555555555';
+  async function fixture(withDraft: boolean) {
+    const { rows: cases } = await db.query<{ id: string }>("select id from public.cases where title='Draft transaction fixture'");
+    const id = cases[0]!.id;
+    await asUser(ALICE, () => db.query("update public.agent_runs set status='completed',phase='done' where case_id=$1 and status in ('running','waiting_for_user','plan_ready')", [id]));
+    await asUser(ALICE, () => db.query("update public.cases set status='approved', ladder_step=2 where id=$1", [id]));
+    const runId = (await asUser(ALICE, () => db.query<{ id: string }>(
+      "insert into public.agent_runs(case_id,status,phase) values($1,'completed','done') returning id", [id],
+    ))).rows[0]!.id;
+    const plan = (await asUser(ALICE, () => db.query<{ id: string }>(
+      "insert into public.plans(case_id,run_id,ladder_step,approved_at) values($1,$2,2,now()) returning id", [id, runId],
+    ))).rows[0]!.id;
+    const draftId = withDraft ? (await asUser(ALICE, () => db.query<{ id: string }>(
+      "insert into public.drafts(case_id,plan_id,kind,version,template_md,lint) values($1,$2,'helpline',1,'Basic complaint','{\"generationKind\":\"code_basic\"}') returning id", [id, plan],
+    ))).rows[0]!.id : null;
+    return { id, plan, draftId };
+  }
+
+  it('serializes rewrite claims and permits only the current basic draft', async () => {
+    const { plan, draftId } = await fixture(true);
+    const claim = (user: string, token: string, draft = draftId) => asUser(user, () =>
+      db.query<{ result: unknown }>('select public.claim_helpline_rewrite($1,$2,$3) as result', [plan,draft,token]));
+    await expect(asVisitor(() => db.query('select public.claim_helpline_rewrite($1,$2,$3)', [plan,draftId,first]))).rejects.toThrow(/permission denied/);
+    expect((await claim(BOB,first)).rows[0]?.result).toBeNull();
+    expect((await claim(ALICE,first,null)).rows[0]?.result).toBeNull();
+    expect((await claim(ALICE,first)).rows[0]?.result).toMatchObject({draft_claim_token:first});
+    expect((await claim(ALICE,second)).rows[0]?.result).toBeNull();
+    await asUser(ALICE, () => db.query('select public.release_plan_draft($1,$2)',[plan,first]));
+    expect((await claim(ALICE,second)).rows[0]?.result).toMatchObject({draft_claim_token:second});
+    await asUser(ALICE, () => db.query('select public.release_plan_draft($1,$2)',[plan,second]));
+  });
+
+  it('reopens an approved undrafted plan once and publishes an answerable question only to its owner', async () => {
+    const { plan, id } = await fixture(false);
+    const reopen = (user: string) => asUser(user, () =>
+      db.query<{ result: unknown }>("select public.reopen_draft_fact_review($1,'refund_amount') as result", [plan]));
+    await expect(asVisitor(() => db.query("select public.reopen_draft_fact_review($1,'refund_amount')", [plan])))
+      .rejects.toThrow(/permission denied/);
+    expect((await reopen(BOB)).rows[0]?.result).toBeNull();
+    expect((await reopen(ALICE)).rows[0]?.result).toMatchObject({
+      status: 'waiting_for_user', agent_state: { draft_fact_review: true },
+    });
+    expect((await reopen(ALICE)).rows[0]?.result).toBeNull();
+    expect((await db.query('select status from public.cases where id=$1',[id])).rows[0]).toEqual({status:'waiting_for_user'});
+    expect((await db.query("select field from public.questions where case_id=$1 and prompt='What value should we use for refund amount?'",[id])).rows).toHaveLength(1);
+  });
+
+  it('records a private docket and one information-only step three across retries', async () => {
+    const { id, plan } = await fixture(true);
+    await db.exec("insert into public.guidance(id,title,body,source_name,source_url,checked_on,applies_to_steps) values('nch-unresolved','Fixture','Fixture','Fixture','https://example.org','2025-01-01',array[3]::smallint[]) on conflict do nothing");
+    const progress = (user: string, action: string, filed: string | null = null, docket: string | null = null) =>
+      asUser(user, () => db.query<{result:unknown}>('select public.record_helpline_progress($1,$2,$3,$4) as result',[plan,action,filed,docket]));
+    await expect(asVisitor(() => db.query('select public.record_helpline_progress($1,$2,$3,$4)',
+      [plan,'filed','2025-10-02','example']))).rejects.toThrow(/permission denied/);
+    expect((await progress(BOB,'filed','2025-10-02','example')).rows[0]?.result).toBeNull();
+    expect((await progress(ALICE,'unresolved')).rows[0]?.result).toBeNull();
+    expect((await progress(ALICE,'filed','9999-10-02','example')).rows[0]?.result).toBeNull();
+    expect((await progress(ALICE,'filed','2025-10-02',' example ')).rows[0]?.result)
+      .toMatchObject({ sent_on:'2025-10-02',helpline_docket:'example' });
+    expect((await progress(ALICE,'filed','2025-10-02','example')).rows[0]?.result)
+      .toMatchObject({ sent_on:'2025-10-02',helpline_docket:'example' });
+    const earlier = (await asUser(ALICE, () => db.query<{ id: string }>(
+      "insert into public.plans(case_id,ladder_step,approved_at,outcome) values($1,1,now(),'no_reply') returning id",
+      [id],
+    ))).rows[0]!.id;
+    await asUser(ALICE, () => db.query("update public.plans set sent_on='2025-09-28' where id=$1", [earlier]));
+    await asUser(ALICE, () => db.query(
+      "insert into public.drafts(case_id,plan_id,kind,version,template_md) values($1,$2,'grievance_officer',1,'Earlier complaint')",
+      [id, earlier],
+    ));
+    const staleOutcome = () => asUser(ALICE, () => db.query(
+      "select public.record_case_outcome($1,$2,'no_reply',null,'2025-10-03')", [earlier, first],
+    ));
+    await expect(staleOutcome()).rejects.toThrow(/already reached the National Consumer Helpline/);
+    expect((await progress(BOB,'unresolved')).rows[0]?.result).toBeNull();
+    expect((await progress(ALICE,'unresolved')).rows[0]?.result).toMatchObject({helpline_outcome:'unresolved'});
+    expect((await progress(ALICE,'unresolved')).rows[0]?.result).toMatchObject({helpline_outcome:'unresolved'});
+    expect((await progress(ALICE,'resolved')).rows[0]?.result).toBeNull();
+    await expect(staleOutcome()).rejects.toThrow(/already reached the National Consumer Helpline/);
+    expect((await db.query("select ladder_step,approved_at from public.plans where case_id=$1 and guidance_ids=array['nch-unresolved']",[id])).rows)
+      .toEqual([{ladder_step:3,approved_at:null}]);
+  });
+
+  it('closes a resolved filing without opening a consumer commission plan', async () => {
+    const { id, plan } = await fixture(true);
+    const send = (action: string, date: string | null = null) => asUser(ALICE, () =>
+      db.query<{result:unknown}>('select public.record_helpline_progress($1,$2,$3,null) as result',[plan,action,date]));
+    await send('filed', '2025-10-02');
+    expect((await send('resolved')).rows[0]?.result).toMatchObject({helpline_outcome:'resolved'});
+    expect((await db.query('select status,ladder_step from public.cases where id=$1',[id])).rows[0])
+      .toEqual({status:'resolved',ladder_step:null});
   });
 });

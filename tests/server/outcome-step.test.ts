@@ -9,7 +9,9 @@ const fact = (field: string, kind: string, value: unknown) =>
 function context(outcome: PlanOutcome, today = '2026-10-02'): ToolContext {
   const facts = [fact('refund_due_date', 'date', '2026-09-01'), fact('complaint_sent_date','date','2026-09-25'),
     fact('refund_received','boolean',outcome==='refunded'), fact('complaint_acknowledged','boolean',outcome!=='no_reply'),
-    fact('complaint_refused','boolean',outcome==='refused')];
+    fact('complaint_refused','boolean',outcome==='refused'),
+    fact('merchant_name', 'text', 'Fictional Market'), fact('order_id', 'id', 'FICT-ORDER'),
+    { ...fact('refund_amount', 'amount', '50.00'), value_norm: { kind: 'amount', decimal: '50.00' } }];
   return {
     snapshot: { facts, documents: [], evidence: [], questions: [] },
     state: { quotes_checked: true, outcome_update: { plan_id:'plan', request_id:'request', outcome, recorded_on:today } },

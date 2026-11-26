@@ -46,6 +46,8 @@ import { downloadPlanDates } from '../../core/calendar-download';
           [busy]="busy()"
           (saveRequested)="save($event)"
           (copyRequested)="copy($event)"
+          [sectionCopyMessage]="sectionCopyMessage()"
+          (sectionCopyRequested)="copy($event.text, $event.label)"
           (printRequested)="print()"
         />
         @if (data.plan?.ladder_step === 1) {
@@ -163,6 +165,7 @@ export class CasePack {
   protected readonly rows = signal<WorkspaceRows | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly message = signal<string | null>(null);
+  protected readonly sectionCopyMessage = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly today = signal(indiaCalendarDate());
   protected readonly sentPlan = computed(() => sentPlanView(this.rows()?.plan ?? null));
@@ -217,6 +220,7 @@ export class CasePack {
     this.rows.set(null);
     this.error.set(null);
     this.message.set(null);
+    this.sectionCopyMessage.set(null);
     this.busy.set(false);
     this.today.set(indiaCalendarDate());
     try {
@@ -252,12 +256,17 @@ export class CasePack {
       if (generation === this.generation) this.busy.set(false);
     }
   }
-  protected async copy(text: string): Promise<void> {
+  protected async copy(text: string, section?: string): Promise<void> {
+    const generation = this.generation;
+    const feedback = section ? this.sectionCopyMessage : this.message;
     try {
       await navigator.clipboard.writeText(text);
-      this.message.set('Complaint text copied with its source labels.');
+      if (generation === this.generation)
+        feedback.set(section ? section.charAt(0).toUpperCase() + section.slice(1) + ' copied with its source labels.'
+          : 'Complaint text copied with its source labels.');
     } catch {
-      this.message.set(
+      if (generation !== this.generation) return;
+      feedback.set(
         'Copy is unavailable in this browser. Select the preview text to copy it, or print the pack.',
       );
     }

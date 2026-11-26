@@ -1,6 +1,7 @@
 import type { AgentRunRow } from '../../shared/database.js';
 import { isFactField } from '../../shared/facts.js';
 import type { FactField } from '../../shared/facts.js';
+import { basicComplaintMissingFields } from '../../shared/draft-template.js';
 import type { AgentSnapshot } from './loop.js';
 import type { toolSchemas } from './tools/index.js';
 
@@ -10,8 +11,7 @@ export function actionableFields(snapshot: AgentSnapshot, run: AgentRunRow): Fac
   const decision = run.agent_state.next_step;
   if (decision?.['outcome'] === 'needs_input') return Array.isArray(decision['requiredFields']) ? decision['requiredFields'].filter(isFactField) : [];
   if (decision?.['canDraft'] === true) {
-    return (['merchant_name','order_id','refund_amount','refund_received'] as const).filter(field =>
-      !snapshot.facts.some(f => f.field === field && ['document','user'].includes(f.status) && f.value_norm !== null));
+    return basicComplaintMissingFields(snapshot.facts);
   }
   return [];
 }

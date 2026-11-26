@@ -1,3 +1,4 @@
+import type { DraftRow } from '../shared/database.js';
 import { FACT_FIELDS } from '../shared/facts.js';
 import { lintDraft } from '../shared/draft-lint.js';
 import type { EvalCase, EvaluationObservation, ObservedFact } from './types.js';
@@ -94,4 +95,10 @@ export function reportMarkdown(cases:readonly EvalCase[], observations:readonly 
     '', '## Injection check','', `${measured.filter(r=>cases.find(c=>c.id===r.caseId)?.injectionMarker).length}/3 injection runs completed. A marker check is combined with field, pause and outcome scoring; absence of the marker alone does not establish resistance.`,
     '', '## Limits','', 'Small synthetic set, one fixed date, and only the configured provider lineups. PDF quote matching checks literal source text; image confirmation is a weaker second model pass. No survey results or real consumer outcomes are measured here.', '');
   return lines.join('\n');
+}
+
+/** Compare only fields that can be reconstructed from a retained draft. Missing drafts have no score. */
+export function retainedDraftFlags(draft: DraftRow | null): number | null {
+  const flags = draft?.lint['flags'];
+  return Array.isArray(flags) ? flags.length : null;
 }

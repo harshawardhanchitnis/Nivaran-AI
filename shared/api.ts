@@ -68,9 +68,20 @@ export interface AgentAdvanceResponse {
   plan?: PlanRow;
   retryAfterMs?: number;
 }
-export const agentDraftRequestSchema = z.object({ planId: z.uuid(), mode: z.enum(['model', 'basic']).default('model') });
+export const agentDraftRequestSchema = z.object({
+  planId: z.uuid(),
+  mode: z.enum(['model', 'basic', 'rewrite', 'review_facts']).optional(),
+});
+export type AgentDraftMode = NonNullable<z.infer<typeof agentDraftRequestSchema>['mode']>;
+export interface DraftRewrite {
+  draftId: string;
+  text: string;
+  modelId: string;
+}
 export interface AgentDraftResponse {
   draft?: DraftRow;
+  rewrite?: DraftRewrite;
+  reviewStarted?: boolean;
   retryAfterMs?: number;
 }
 export const agentDraftEditRequestSchema = z.object({

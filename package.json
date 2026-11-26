@@ -19,6 +19,7 @@
     "test:web": "node scripts/write-env.mjs --if-missing && ng test --watch=false",
     "test:server": "vitest run --config vitest.server.config.ts",
     "typecheck:server": "tsc -p api/tsconfig.json --noEmit && tsc -p tsconfig.rootcheck.json --noEmit",
+    "eval:drafts": "tsx eval/compare-drafts.ts",
     "check": "npm run typecheck:server && npm run test:server && npm run test:web && npm run build"
   },
   "prettier": {
@@ -51,7 +52,7 @@
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0",
     "unpdf": "^1.8.1",
-    "zod": "^4.6.5"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@angular/build": "^21.1.4",
@@ -64,5 +65,10 @@
     "tsx": "^4.23.15",
     "typescript": "~5.9.2",
     "vitest": "^4.0.8"
+  },
+  "overrides": {
+    "@ai-sdk/provider-utils": {
+      "undici": "7.30.1"
+    }
   }
 }

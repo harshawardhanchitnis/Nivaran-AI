@@ -619,3 +619,49 @@ scan, and the owner confirmed migration 0013 applied. A read-only public /demo c
 the older sample banner and uncertainty choice; deployment of the new practice flow was not yet
 confirmed. No model call or further evaluation was made. The earlier local check above remains
 the validation for this documentation-only handoff update.
+
+
+## 6 October 2026: latest deployed submission recording
+
+At the owner's request, Codex used the browser-use tools to capture the latest public UI
+on nivaran-ai-green.vercel.app, with the existing synthetic release-check case. The owner
+authorised live model calls for this video. Two additional logical calls generated grievance
+and helpline complaints with Groq Qwen; the hosted budget retained usage and reported six
+calls remaining. The fictional no-reply outcome produced a helpline plan from the existing
+facts. Both drafts were reviewed and their prose edited before the selected recordings;
+boolean wording was corrected and the helpline remedy was phrased as a request for NCH
+assistance. These are manual demonstration checks, not a new corpus evaluation or improved
+accuracy score. Nothing was sent to a merchant or filed with NCH.
+
+Codex used the local Tesseract video skill and FFmpeg to make a fresh editable product showcase
+from actual new screen captures and the owner's retained ElevenLabs take B. Native narration
+cuts remove outdated earlier-check wording, the old failure chapter and evaluation figures.
+The historical reports and original footage remain unchanged. The saved conflict question
+is explicitly labelled; live drafts are labelled reviewed and edited; the sent date is a
+fictional example. No unsupported claim that Nivaran is the best product, or that it guarantees
+refund recovery, was added. Audio audition is unavailable in this host; source transcripts,
+waveforms, visual previews, decoding and loudness checks support the technical review, with
+owner listening required before submission. No new model provider, key, service-role access
+or public deployment setting was introduced. The editable video project and final render
+remain local, outside Git.
+
+## 25 November 2026: post-hackathon complaint reliability update
+
+Codex implemented a template-first National Consumer Helpline draft and optional model-assisted
+Problem wording after the basic complaint is saved. Testing uses synthetic cases and injected
+provider outcomes. No new live model measurements or consumer results are claimed.
+
+## 25–26 November 2026: independent review follow-up
+
+Codex implemented fixes prompted by Gemini's local code review. The update preserves evidence
+labels in rewrites, supports fact clarification and NCH filing/outcome tracking, adds offline
+comparison and tests, and prepares migration 0014 and CI locally. Historical live observations
+were used read-only. No new provider call, production change or live accuracy result is claimed.
+
+## 26 November 2026 · Pass-2 follow-up
+
+Codex implemented read-only NCH filing history, Step 3 guidance, and feedback for section copying,
+filing dates, and calendar downloads. Local verification passed 483 server/database tests and 138
+Angular tests, both server type checks, and the production build. Browser tests used synthetic
+data. The production dependency audit dropped from two high-severity advisories to zero after
+patch updates. The draft evaluation replayed retained data and simulated provider outcomes offline.

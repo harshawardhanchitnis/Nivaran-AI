@@ -198,7 +198,7 @@ Journey 2 work without a scheduler.
 |---|---|---|
 | `POST /api/agent/start` | `{ caseId }` | `{ run }`. Returns the active run if one exists. |
 | `POST /api/agent/advance` | `{ runId, expectedTurn }` | `{ run, events, question?, plan?, retryAfterMs? }` |
-| `POST /api/agent/draft` | `{ planId, mode?: 'model' \| 'basic' }` | `{ draft }` |
+| `POST /api/agent/draft` | `{ planId, mode?: 'model' \| 'basic' \| 'rewrite' \| 'review_facts' }` | `{ draft }` or `{ rewrite: { draftId, text, modelId } }` or `{ reviewStarted: true }` |
 
 `advance` must be idempotent: it updates `agent_runs` with
 `... where id = :runId and turn = :expectedTurn and status = 'running'` and treats zero updated
@@ -234,7 +234,15 @@ prose receives specific validation codes for its single repair, without retainin
 After approving a complaint plan, the user may explicitly choose a basic complaint assembled by
 code from usable facts without a model call. It uses the same claim, renderer, linter and save flow;
 an existing draft is restored, never overwritten. Scope, approval and checked-guidance gates remain.
-Approval saves the decision before the user explicitly selects a complaint wording mode.
+Approval saves the decision before the user explicitly prepares a complaint.
+For the National Consumer Helpline (step 2), the default prepares and saves the basic complaint
+without a model call. The agent pauses before proposing a draftable plan if it needs a required fact.
+A previously approved plan can be reopened for fact review if preparation identifies a gap. An
+optional AI suggestion rewrites only the Problem paragraph of an unedited basic complaint. It
+uses the existing quota, leaves the saved copy available during provider failure, and enters the
+editor only if the user accepts it. Saving uses the existing versioned edit flow. Step 2 can record
+an actual filing date, optional docket, and outcome. The 30-day date supports follow-up; the
+consumer decides when the outcome is unresolved. Step 3 opens checked guidance only.
 The labelled invented tour may exercise this same renderer/editor/linter in page memory,
 without a model call or stored case. It is separate from historical Saved runs and live evidence.
 

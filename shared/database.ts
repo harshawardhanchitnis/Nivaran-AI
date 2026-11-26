@@ -102,12 +102,13 @@ export interface AgentState {
   /** Caller-recorded outcome; code recomputes the ladder after any new reply is read. */
   outcome_update?: {
     plan_id: string;
-    request_id: string;
+    request_id?: string;
     outcome: PlanOutcome;
     recorded_on: string;
     reply_document_id?: string;
   };
   outcome_decision_done?: boolean;
+  draft_fact_review?: boolean;
 }
 
 export interface AgentRunRow {
@@ -184,6 +185,8 @@ export interface PlanRow {
   draft_claimed_at: string | null;
   sent_on: string | null;
   outcome: PlanOutcome | null;
+  helpline_docket?: string | null;
+  helpline_outcome?: 'resolved' | 'unresolved' | null;
   created_at: string;
 }
 

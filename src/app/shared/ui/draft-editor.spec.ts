@@ -84,7 +84,7 @@ describe('draft editor using the existing letter component', () => {
     const { fixture, page } = await setup();
     fixture.componentRef.setInput('draft', { ...draft, lint: { ...draft.lint, generationKind:'code_basic' } });
     await fixture.whenStable();
-    expect(page.textContent).toContain('No AI wording was generated');
+    expect(page.textContent).toContain('without a model call');
     expect(page.textContent).toContain('Showing saved version 1');
     const editor = page.querySelector<HTMLTextAreaElement>('#complaint-text')!;
     editor.value += '\nPlease reply.'; editor.dispatchEvent(new Event('input', { bubbles:true }));
@@ -93,5 +93,75 @@ describe('draft editor using the existing letter component', () => {
     fixture.componentRef.setInput('draft', { ...draft, id:'saved-edit',version:2, rendered_md:editor.value });
     await fixture.whenStable();
     expect(page.textContent).toContain('Showing saved version 2');
+  });
+
+
+  it('blocks suggestions on unsaved text and restores focus after discard', async () => {
+    const { fixture, page } = await setup();
+    fixture.componentRef.setInput('rewriteAvailable', true);
+    await fixture.whenStable();
+    const editor = page.querySelector<HTMLTextAreaElement>('#complaint-text')!;
+    const button = (label: string) => [...page.querySelectorAll<HTMLButtonElement>('button')]
+      .find(element => element.textContent?.trim() === label)!;
+    let requests = 0;
+    fixture.componentInstance.rewriteRequested.subscribe(() => requests++);
+    editor.value += '\nMy unsaved change.';
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    await fixture.whenStable();
+    expect(button('Suggest AI wording').disabled).toBe(true);
+    button('Suggest AI wording').click();
+    expect(requests).toBe(0);
+    button('Revert unsaved edits').click();
+    await fixture.whenStable();
+    expect(editor.value).toBe(draft.rendered_md);
+    button('Suggest AI wording').click();
+    expect(requests).toBe(1);
+    fixture.componentRef.setInput('rewrite', { draftId: draft.id, modelId: 'fixture', text: 'Suggested wording.' });
+    await fixture.whenStable();
+    let closed = false;
+    fixture.componentInstance.rewriteClosed.subscribe(() => { closed = true; });
+    const focus = vi.spyOn(editor, 'focus');
+    button('Discard suggestion').click();
+    expect(closed).toBe(true);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(editor.value).toBe(draft.rendered_md);
+  });
+
+  it('renders the official destination and copies just the selected helpline section', async () => {
+    const { fixture, page } = await setup();
+    const text = 'Case details\nOrder: Example.\n\nProblem\nMy refund is missing.\n\nRequested remedy\nPlease help return the refund.\n\nEvidence\nSee attached.';
+    fixture.componentRef.setInput('draft', { ...draft, id:'nch', kind:'helpline', rendered_md:text });
+    await fixture.whenStable();
+    expect(page.querySelector<HTMLAnchorElement>('a[href="https://consumerhelpline.gov.in/public/"]')).toBeTruthy();
+    expect(page.querySelector<HTMLAnchorElement>('a[href="tel:1915"]')).toBeTruthy();
+    let copied: unknown;
+    fixture.componentInstance.sectionCopyRequested.subscribe((value) => { copied = value; });
+    [...page.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === 'Copy requested remedy')!.click();
+    expect(copied).toEqual({ label:'requested remedy', text:'Please help return the refund.' });
+  });
+
+  it('keeps evidence chips and no flags after saving rewritten values containing digits', async () => {
+    const { fixture, page } = await setup();
+    const rewriteContext: DraftRenderContext = {
+      ...context,
+      documents: [{ id:'doc', label:'E02' }],
+      evidence: [{ id:'reading', source:'document', document_id:'doc' }],
+      facts: [
+        { field:'item_description', status:'document', evidence_item_id:'reading',
+          value_text:'WH-1000XM5 500 ml accessory', value_norm:{kind:'text',value:'wh-1000xm5 500 ml accessory'} },
+        { field:'amount_paid', status:'document', evidence_item_id:'reading',
+          value_text:'INR 12000', value_norm:{kind:'amount',decimal:'12000.00'} },
+      ],
+    };
+    fixture.componentRef.setInput('context', rewriteContext);
+    fixture.componentRef.setInput('draft', { ...draft, id:'version-two', version:2,
+      kind:'helpline', template_md:'Item: {{fact:item_description}}. Paid: {{fact:amount_paid}}.',
+      rendered_md:'I bought WH-1000XM5 500 ml accessory [E02] and paid ₹12,000 [E02].', edited_by_user:true });
+    await fixture.whenStable();
+    expect([...page.querySelectorAll('article .value')].map(value => value.textContent))
+      .toEqual(['WH-1000XM5 500 ml accessory','₹12,000']);
+    expect(page.querySelectorAll('article app-evidence-tag')).toHaveLength(2);
+    expect(page.querySelector('article .flag')).toBeNull();
   });
 });

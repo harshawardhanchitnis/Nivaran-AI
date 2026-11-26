@@ -222,7 +222,9 @@ Waiting plans cannot generate another letter. The hosted scripted no-reply case 
 helpline draft; acknowledgement and refund resolution also passed browser checks. Live refusal
 reading and live drafting remain unverified. See `docs/t11-checks.md`.
 
-Checks: the "already complained" sample lands on step 2 with a helpline-shaped text.
+Checks: the "already complained" path lands on step 2 and produces a basic complaint through the
+normal draft endpoint even with the provider unavailable. An optional AI wording request leaves the
+saved complaint available when it fails. The recorded sample continues to show its historical result.
 
 ---
 

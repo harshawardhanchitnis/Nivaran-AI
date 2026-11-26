@@ -10,6 +10,8 @@ export const POST=handle(async request=>{
     p_plan_id:input.planId,p_request_id:input.requestId,p_outcome:input.outcome,
     p_reply_document_id:input.replyDocumentId??null,p_today:indiaToday(),
   });
+  if (error?.details === 'helpline_already_filed')
+    throw new HttpError(409, 'helpline_already_filed', 'Your case has moved on. Reload to see your National Consumer Helpline filing.');
   if (error || !data) throw new HttpError(409,'outcome_not_saved','Could not record this update. Finish any current step, check the reply file, then reload and try again. Your earlier complaint is saved.');
   const run=agentRunSchema.safeParse(data);
   if (!run.success) throw new HttpError(503,'outcome_reload','The outcome may be saved. Reload your case to see its progress.');

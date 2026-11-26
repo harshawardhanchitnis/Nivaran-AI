@@ -25,7 +25,7 @@ describe('quota-free invented practice with the real editor', () => {
     expect(page.querySelector('app-draft-editor')).toBeNull();
     Array.from(page.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Prepare practice'))!.click();
     await fixture.whenStable();
-    expect(page.textContent).toContain('No AI wording was generated');
+    expect(page.textContent).toContain('without a model call');
     const editor = page.querySelector<HTMLTextAreaElement>('#complaint-text')!;
     expect(editor.value).toContain('₹9,999 [your statement]');
     editor.value += '\nFAKE123456'; editor.dispatchEvent(new Event('input',{bubbles:true}));

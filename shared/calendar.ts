@@ -1,4 +1,10 @@
 import { normaliseDate } from './normalise.js';
+export function helplineFollowUpDate(filedOn?: string | null): string | null {
+  if (!filedOn || normaliseDate(filedOn) !== filedOn) return null;
+  const target = new Date(filedOn + 'T00:00:00Z');
+  target.setUTCDate(target.getUTCDate() + 30);
+  return target.toISOString().slice(0, 10);
+}
 export interface CalendarOptions {
   planId: string;
   title: string;
@@ -51,6 +57,7 @@ export function calendarFile(options: CalendarOptions): string {
     refund_due: 'Refund due',
     acknowledge_by: 'Acknowledgement due',
     resolve_by: 'Resolution due',
+    nch_follow_up: 'National Consumer Helpline follow-up',
   };
   for (const [key, label] of Object.entries(labels)) {
     const date = options.dates[key];
@@ -59,7 +66,9 @@ export function calendarFile(options: CalendarOptions): string {
     const end = new Date(date + 'T00:00:00Z');
     end.setUTCDate(end.getUTCDate() + 1);
     const description =
-      key === 'refund_due'
+      key === 'nch_follow_up'
+        ? 'The National Consumer Helpline says a grievance may take up to 30 days to reach a conclusion. This is a follow-up date. A remedy is not guaranteed.'
+        : key === 'refund_due'
         ? 'Recorded refund due date. Review your case and its source; this may be a disclosed working assumption.'
         : 'Calculated from your recorded sent date. Rule 4(5) counts from receipt of the complaint; adjust if receipt was later. Nivaran is not legal advice.';
     lines.push(

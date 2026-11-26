@@ -9,8 +9,13 @@ import type {
   PlanRow,
 } from '../../shared/database.js';
 import { HttpError } from '../http.js';
-import type { DraftStore } from './write-draft.js';
-export interface DraftEditStore extends DraftStore {
+import type { RewriteStore } from './rewrite.js';
+import { basicComplaint, basicComplaintMissingFields } from '../../shared/draft-template.js';
+import { DraftPlaceholderError, renderDraft } from '../../shared/draft-render.js';
+import { isFactField } from '../../shared/facts.js';
+import { indiaToday } from '../ladder/dates.js';
+export interface DraftEditStore extends RewriteStore {
+  reviewFacts(planId: string): Promise<void>;
   getDraft(id: string): Promise<DraftRow>;
   saveEdit(draft: DraftRow, text: string, lint: Record<string, unknown>): Promise<DraftRow | null>;
 }
@@ -21,7 +26,7 @@ const unavailable = () =>
     'Could not load or save your draft. Your case is safe; try again.',
   );
 export function createDraftStore(client: SupabaseClient): DraftEditStore {
-  return {
+  const store: DraftEditStore = {
     getPlan: async (id) => {
       const { data, error } = await client
         .from('plans')
@@ -54,6 +59,43 @@ export function createDraftStore(client: SupabaseClient): DraftEditStore {
         .maybeSingle<DraftRow>();
       if (error) throw unavailable();
       return data;
+    },
+    reviewFacts: async (id) => {
+      const plan = await store.getPlan(id);
+      const context = await store.context(plan, indiaToday());
+      let field = basicComplaintMissingFields(context.facts)[0];
+      if (!field) {
+        const template = basicComplaint(plan, context);
+        for (const match of template.matchAll(/{{fact:([^{}]+)}}/g)) {
+          if (!isFactField(match[1]!)) continue;
+          try {
+            renderDraft(match[0], context);
+          } catch (error) {
+            if (!(error instanceof DraftPlaceholderError)) throw error;
+            field = match[1]!;
+            break;
+          }
+        }
+      }
+      if (!field) {
+        const changed = context.facts.find(fact => 'updated_at' in fact && typeof fact.updated_at === 'string' &&
+          Date.parse(fact.updated_at) > Date.parse(plan.created_at));
+        if (changed && isFactField(changed.field)) field = changed.field;
+      }
+      if (!field)
+        throw new HttpError(409, 'fact_review_unavailable', 'The required facts now look usable. Try preparing the complaint again.');
+      const { data, error: reviewError } = await client.rpc('reopen_draft_fact_review', {
+        p_plan_id: id, p_field: field,
+      });
+      if (reviewError || !data)
+        throw new HttpError(409, 'fact_review_unavailable', 'The plan has changed or another action is in progress. Reload your case to continue.');
+    },
+    claimRewrite: async (plan, draft) => {
+      const { data, error } = await client.rpc('claim_helpline_rewrite', {
+        p_plan_id: plan.id, p_draft_id: draft.id, p_token: randomUUID(),
+      });
+      if (error) throw unavailable();
+      return data as PlanRow | null;
     },
     claim: async (id) => {
       const { data, error } = await client.rpc('claim_plan_draft', {
@@ -134,4 +176,5 @@ export function createDraftStore(client: SupabaseClient): DraftEditStore {
       return data as DraftRow | null;
     },
   };
+  return store;
 }

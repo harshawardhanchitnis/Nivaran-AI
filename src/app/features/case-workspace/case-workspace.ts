@@ -13,9 +13,10 @@ import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import type { FactField } from '@shared/facts';
 import { isFactField } from '@shared/facts';
-import type { AgentAnswerRequest } from '@shared/api';
-import type { RecordOutcomeRequest } from '@shared/api';
+import type { AgentAnswerRequest, AgentDraftMode, DraftRewrite, RecordOutcomeRequest } from '@shared/api';
 import { CasesService } from '../../core/cases.service';
+import { ApiError } from '../../core/api.service';
+import { HelplineTracking } from '../../shared/ui/helpline-tracking';
 import { OutcomePanel, type OutcomeSubmission } from '../../shared/ui/outcome-panel';
 import { CaseWorkspaceService, type WorkspaceRows } from '../../core/case-workspace.service';
 import { continueReading, waitForReading } from '../../core/reading-loop';
@@ -31,6 +32,8 @@ import { indiaCalendarDate, workspacePlan, sentPlanView } from '../../core/works
 import { DraftEditor } from '../../shared/ui/draft-editor';
 import { SentPanel } from '../../shared/ui/sent-panel';
 import { downloadPlanDates } from '../../core/calendar-download';
+import { helplineFollowUpDate } from '@shared/calendar';
+import { fillPrivateDetails } from '@shared/draft-render';
 import { ReplacementUpload } from '../../shared/ui/replacement-upload';
 import {
   draftPresentation,
@@ -40,7 +43,7 @@ import {
 
 @Component({
   selector: 'app-case-workspace',
-  imports: [CaseWorkspaceView, DraftEditor, SentPanel, OutcomePanel, ReplacementUpload, RouterLink, MatButtonModule],
+  imports: [CaseWorkspaceView, DraftEditor, SentPanel, OutcomePanel, ReplacementUpload, HelplineTracking, RouterLink, MatButtonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (rows(); as data) {
@@ -102,14 +105,16 @@ import {
             <p>
               {{
                 data.plan?.sent_on
-                  ? 'You recorded sending this complaint on ' + data.plan?.sent_on + '.'
+                  ? (data.plan?.ladder_step === 2 ? 'You recorded filing with NCH on ' : 'You recorded sending this complaint on ') + data.plan?.sent_on + '.'
                   : 'You approved this plan.'
               }}
               {{
                 plan()?.step === 0
                   ? 'Wait until the promised date; there is nothing to send yet.'
                   : data.plan?.sent_on
-                    ? 'The dates are based on your recorded sent date.'
+                    ? data.plan?.ladder_step === 2
+                      ? 'Find the 30-day NCH follow-up date on the Complaint tab.'
+                      : 'The dates are based on your recorded sent date.'
                     : 'Nothing has been sent.'
               }}
             </p>
@@ -117,12 +122,18 @@ import {
             <p>
               {{
                 plan()
-                  ? 'Review the Plan tab and choose whether to accept, request a change, or reject it.'
+                  ? plan()?.step === 3
+                    ? 'Review the Plan tab for information-only Consumer Commission (e-Jagriti) guidance.'
+                    : 'Review the Plan tab and choose whether to accept, request a change, or reject it.'
                   : 'The checked sources for this plan are unavailable. Your facts are saved; try again later.'
               }}
             </p>
           } @else if (terminalOutcome() === 'resolved') {
-            <p>You recorded that the refund arrived. This case is resolved.</p>
+            <p>
+              {{ data.filedHelpline && data.filedHelpline.plan.helpline_outcome === 'resolved'
+                ? 'You recorded that the grievance was resolved. This case is resolved.'
+                : 'You recorded that the refund arrived. This case is resolved.' }}
+            </p>
           } @else if (terminalOutcome() === 'bank_delay') {
             <p>
               The merchant states the refund was processed and supplied a reference. Take the
@@ -151,8 +162,23 @@ import {
               <p role="status">{{ message }}</p>
             }
           }
-          @if (data.sentComplaint && data.case.status !== 'resolved') {
-            <app-outcome-panel [previous]="data.sentComplaint.outcome" [completedRequest]="completedOutcome()" [existingFiles]="existingFiles()" [busy]="outcomeBusy() || busy() || draftBusy()" (outcomeRequested)="recordOutcome($event)"/>
+          @if (historicalHelpline(); as filing) {
+            <section class="filed-helpline surface" aria-labelledby="saved-helpline-heading">
+              <h2 id="saved-helpline-heading">Saved National Consumer Helpline filing</h2>
+              <p>Filed on <time [attr.datetime]="filing.plan.sent_on">{{ filing.plan.sent_on }}</time> (Your statement).</p>
+              @if (filing.plan.helpline_docket; as docket) {
+                <p>Docket number <strong>{{ docket }}</strong></p>
+              }
+              @if (filing.text; as complaint) {
+                <details>
+                  <summary>View saved NCH complaint</summary>
+                  <p class="filed-complaint">{{ complaint }}</p>
+                </details>
+              }
+            </section>
+          }
+          @if (stepOneOutcomePlan(); as sent) {
+            <app-outcome-panel [previous]="sent.outcome" [completedRequest]="completedOutcome()" [existingFiles]="existingFiles()" [busy]="outcomeBusy() || busy() || draftBusy()" (outcomeRequested)="recordOutcome($event)"/>
           }
         </div>
         @if (data.draft; as draft) {
@@ -161,6 +187,13 @@ import {
             [draft]="draft"
             [context]="draftContext()!"
             [busy]="draftBusy()"
+            [rewrite]="draftRewrite()"
+            [rewriteAvailable]="canRewriteDraft()"
+            [rewriteMessage]="rewriteMessage()"
+            (rewriteRequested)="prepareDraft('rewrite')"
+            [sectionCopyMessage]="sectionCopyMessage()"
+            (sectionCopyRequested)="copyDraft($event.text, $event.label)"
+            (rewriteClosed)="closeRewrite()"
             (saveRequested)="saveDraft($event)"
             (copyRequested)="copyDraft($event)"
             (printRequested)="printDraft()"
@@ -172,12 +205,25 @@ import {
           }
           @if (canPrepareDraft()) {
             <button mat-flat-button type="button" [disabled]="draftBusy()" (click)="prepareDraft()">
-              {{ draftBusy() ? 'Preparing complaint…' : 'Prepare complaint' }}
+              {{ draftBusy() ? 'Preparing complaint…' : data.plan?.ladder_step === 2 ? 'Prepare basic complaint' : 'Prepare complaint' }}
             </button>
-            <button mat-stroked-button type="button" [disabled]="draftBusy()" (click)="prepareDraft('basic')">
-              Use basic complaint without AI wording
+            @if (data.plan?.ladder_step !== 2) {
+              <button mat-stroked-button type="button" [disabled]="draftBusy()" (click)="prepareDraft('basic')">
+                Use basic complaint without AI wording
+              </button>
+            }
+            <p class="muted">The basic version uses your approved facts without a model call. Review it before sending.</p>
+          }
+          @if (needsDraftFacts()) {
+            <button mat-stroked-button type="button" [disabled]="draftBusy()" (click)="prepareDraft('review_facts')">
+              Review complaint facts
             </button>
-            <p class="muted">The basic version uses your approved facts and costs no model call. Review it before sending.</p>
+          }
+          @if (data.draft && data.plan?.ladder_step === 2) {
+            <app-helpline-tracking [plan]="data.plan!" [today]="today()" [busy]="draftBusy()"
+              (filed)="trackHelpline({ action: 'filed', ...$event })"
+              (outcome)="trackHelpline({ action: $event })"
+              (calendarRequested)="helplineCalendar()" />
           }
           @if (data.draft) {
             <a [routerLink]="['/cases', caseId(), 'pack']">Open printable pack</a>
@@ -212,6 +258,9 @@ import {
     .notice p {
       margin-bottom: 8px;
     }
+    .filed-helpline { padding: 1rem; margin-block: 1rem; overflow-wrap: anywhere; }
+    .filed-helpline summary { cursor: pointer; }
+    .filed-complaint { margin-block-start: .75rem; white-space: pre-wrap; }
     .document-progress { padding-left: 20px; font-size: .9rem; }
     .document-progress li { overflow-wrap: anywhere; margin: 4px 0; }
   `,
@@ -253,6 +302,26 @@ export class CaseWorkspace {
   private pendingOutcome:RecordOutcomeRequest|null=null;
   protected readonly existingFiles=computed(()=>(this.rows()?.documents??[]).map(d=>({name:d.file_name,type:d.mime_type,size:d.size_bytes})));
   protected readonly draftMessage = signal<string | null>(null);
+  protected readonly sectionCopyMessage = signal<string | null>(null);
+  protected readonly stepOneOutcomePlan = computed(() => {
+    const data = this.rows();
+    if (!data || data.case.status === 'resolved' || data.plan?.ladder_step === 3 ||
+        (data.plan?.ladder_step === 2 && data.plan.sent_on) || data.filedHelpline) return null;
+    return data.sentComplaint;
+  });
+  protected readonly historicalHelpline = computed(() => {
+    const data = this.rows();
+    const filing = data?.filedHelpline;
+    if (!filing || filing.plan.id === data?.plan?.id) return null;
+    const text = filing.draft?.rendered_md;
+    return {
+      plan: filing.plan,
+      text: text ? fillPrivateDetails(text, { name: '', contact: '', address: '' }).text : null,
+    };
+  });
+  protected readonly draftRewrite = signal<DraftRewrite | null>(null);
+  protected readonly rewriteMessage = signal<string | null>(null);
+  protected readonly needsDraftFacts = signal(false);
   protected readonly today = signal(indiaCalendarDate());
   protected readonly waiting = signal(false);
   private readonly clockNow = signal(Date.now());
@@ -291,6 +360,11 @@ export class CaseWorkspace {
       !(data.plan.ladder_step === 1 && data.plan.sent_on) &&
       !data.draft
     );
+  });
+  protected readonly canRewriteDraft = computed(() => {
+    const data = this.rows();
+    return !!data?.plan?.approved_at && !data.plan.rejected_at && data.plan.ladder_step === 2 && !data.plan.sent_on &&
+      !!data.draft && !data.draft.edited_by_user && data.draft.lint['generationKind'] === 'code_basic';
   });
   protected readonly draftContext = computed(() => {
     const data = this.rows();
@@ -357,6 +431,10 @@ export class CaseWorkspace {
     this.busy.set(true);
     this.today.set(indiaCalendarDate());
     this.draftMessage.set(null);
+    this.sectionCopyMessage.set(null);
+    this.draftRewrite.set(null);
+    this.rewriteMessage.set(null);
+    this.needsDraftFacts.set(false);
     this.draftBusy.set(false);
     this.sentBusy.set(false);
     this.outcomeBusy.set(false);
@@ -462,7 +540,11 @@ export class CaseWorkspace {
       const latest = await this.service.load(data.case.id);
       if (generation === this.generation) {
         this.rows.set(latest);
-        if (action === 'approve' && this.canPrepareDraft()) this.draftMessage.set('Plan approved. Choose AI wording or a basic complaint without a model call on the Complaint tab.');
+        if (action === 'approve' && this.canPrepareDraft()) {
+          this.draftMessage.set(latest.plan?.ladder_step === 2
+            ? 'Plan approved. Open the Complaint tab to prepare the basic complaint.'
+            : 'Plan approved. Choose AI wording or a basic complaint on the Complaint tab.');
+        }
       }
     } catch (error) {
       if (generation === this.generation)
@@ -474,33 +556,52 @@ export class CaseWorkspace {
     }
   }
 
-  protected async prepareDraft(mode: 'model' | 'basic' = 'model'): Promise<void> {
+  protected async prepareDraft(mode?: AgentDraftMode): Promise<void> {
     const data = this.rows();
     const generation = this.generation;
-    if (!data?.plan || !this.canPrepareDraft() || this.draftBusy()) return;
+    const rewrite = mode === 'rewrite';
+    if (!data?.plan || !(rewrite ? this.canRewriteDraft() : this.canPrepareDraft()) || this.draftBusy()) return;
+    const status = rewrite ? this.rewriteMessage : this.draftMessage;
     this.draftBusy.set(true);
-    this.draftMessage.set(null);
+    status.set(rewrite ? 'Requesting AI wording…' : null);
     try {
       const result = await this.service.prepareDraft(data.plan.id, mode);
       if (generation !== this.generation) return;
-      if (result.draft) {
+      if (result.reviewStarted) {
+        await this.open(data.case.id);
+      } else if (result.draft) {
+        this.needsDraftFacts.set(false);
         const draft = result.draft;
         this.rows.update((rows) => (rows ? { ...rows, draft } : rows));
-      } else
-        this.draftMessage.set(
-          'The models are temporarily unavailable. Your approved plan is saved. Try preparing the complaint again shortly.',
-        );
+      } else if (result.rewrite) {
+        if (result.rewrite.draftId === this.rows()?.draft?.id) {
+          this.draftRewrite.set(result.rewrite);
+          status.set('AI wording is ready to review.');
+        } else {
+          status.set('The draft changed while wording was being prepared. Review the current complaint.');
+        }
+      } else {
+        status.set(rewrite
+          ? 'AI wording is temporarily unavailable. You can still use your saved basic complaint.'
+          : 'The models are temporarily unavailable. You can prepare the basic complaint while your plan is saved.');
+      }
     } catch (error) {
-      if (generation === this.generation)
-        this.draftMessage.set(
-          error instanceof Error
-            ? error.message
-            : 'Could not prepare the complaint. Your approved plan is saved.',
-        );
+      if (generation === this.generation) {
+        const message = error instanceof Error ? error.message : 'Could not prepare the complaint.';
+        if (!rewrite && error instanceof ApiError &&
+            ['basic_facts_unavailable', 'draft_claim_failed'].includes(error.code))
+          this.needsDraftFacts.set(true);
+        status.set(rewrite ? message + ' You can still use your basic complaint.' : message);
+      }
     } finally {
       if (generation === this.generation) this.draftBusy.set(false);
     }
   }
+  protected closeRewrite(): void {
+    this.draftRewrite.set(null);
+    this.rewriteMessage.set(null);
+  }
+
   protected async saveDraft(edit: { text: string; userStatements: string[] }): Promise<void> {
     const draft = this.rows()?.draft;
     const generation = this.generation;
@@ -511,6 +612,8 @@ export class CaseWorkspace {
       const result = await this.service.saveDraftEdit({ draftId: draft.id, ...edit });
       if (generation === this.generation) {
         this.rows.update((rows) => (rows ? { ...rows, draft: result.draft } : rows));
+        this.draftRewrite.set(null);
+        this.rewriteMessage.set(null);
         this.draftMessage.set('Edits saved. Nivaran does not send your complaint.');
       }
     } catch (error) {
@@ -524,12 +627,17 @@ export class CaseWorkspace {
       if (generation === this.generation) this.draftBusy.set(false);
     }
   }
-  protected async copyDraft(text: string): Promise<void> {
+  protected async copyDraft(text: string, section?: string): Promise<void> {
+    const generation = this.generation;
+    const feedback = section ? this.sectionCopyMessage : this.draftMessage;
     try {
       await navigator.clipboard.writeText(text);
-      this.draftMessage.set('Complaint text copied with its source labels.');
+      if (generation === this.generation)
+        feedback.set(section ? section.charAt(0).toUpperCase() + section.slice(1) + ' copied with its source labels.'
+          : 'Complaint text copied with its source labels.');
     } catch {
-      this.draftMessage.set(
+      if (generation !== this.generation) return;
+      feedback.set(
         'Copy is unavailable in this browser. Open the printable pack or select the preview text to copy it.',
       );
     }
@@ -537,6 +645,49 @@ export class CaseWorkspace {
   protected printDraft(): void {
     window.print();
   }
+  protected async trackHelpline(update: Parameters<CaseWorkspaceService['trackHelpline']>[1]): Promise<void> {
+    const plan = this.rows()?.plan;
+    const generation = this.generation;
+    if (!plan || this.draftBusy()) return;
+    this.draftBusy.set(true);
+    this.draftMessage.set(null);
+    try {
+      await this.service.trackHelpline(plan.id, update);
+      if (generation !== this.generation) return;
+      if (update.action === 'filed') {
+        const latest = await this.service.load(this.caseId());
+        if (generation === this.generation) {
+          this.rows.set(latest);
+          this.draftRewrite.set(null);
+          this.rewriteMessage.set(null);
+          this.draftMessage.set('Filing details saved as Your statement.');
+        }
+      } else {
+        await this.open(this.caseId());
+      }
+    } catch (error) {
+      if (generation === this.generation)
+        this.draftMessage.set(error instanceof Error ? error.message : 'Could not save the helpline update.');
+    } finally {
+      if (generation === this.generation) this.draftBusy.set(false);
+    }
+  }
+
+  protected helplineCalendar(): void {
+    const data = this.rows();
+    const target = helplineFollowUpDate(data?.plan?.sent_on);
+    if (!data?.plan || !target) {
+      this.draftMessage.set('Could not create the NCH calendar file. Check the saved filing date.');
+      return;
+    }
+    try {
+      downloadPlanDates({ id: data.plan.id, dates: { nch_follow_up: target } }, data.case.title);
+      this.draftMessage.set('NCH follow-up calendar file downloaded. Import it into your calendar.');
+    } catch {
+      this.draftMessage.set('Could not create the NCH calendar file. Check the saved filing date and try again.');
+    }
+  }
+
   protected async markSent(sentOn: string): Promise<void> {
     const data = this.rows();
     const generation = this.generation;
@@ -580,7 +731,8 @@ export class CaseWorkspace {
 
   protected async recordOutcome(update: OutcomeSubmission): Promise<void> {
     const data=this.rows();const controller=this.controller;const generation=this.generation;
-    if (!data?.sentComplaint || !controller || this.busy() || this.outcomeBusy()) return;
+    const sent = this.stepOneOutcomePlan();
+    if (!data || !sent || !controller || this.busy() || this.outcomeBusy() || this.draftBusy()) return;
     this.outcomeBusy.set(true);this.busy.set(true);this.error.set(null);
     const refresh=async()=>{
       const latest=await this.service.load(data.case.id);
@@ -590,7 +742,7 @@ export class CaseWorkspace {
       if (this.pendingOutcome?.requestId!==update.requestId) {
         const reply=update.file ? await this.cases.addReplyDocument(data.case.id,update.file,update.consent) : null;
         if (generation!==this.generation) return;
-        this.pendingOutcome={planId:data.sentComplaint.id,requestId:update.requestId,outcome:update.outcome,...(reply?{replyDocumentId:reply.id}:{})};
+        this.pendingOutcome={planId:sent.id,requestId:update.requestId,outcome:update.outcome,...(reply?{replyDocumentId:reply.id}:{})};
       }
       await this.service.recordOutcome(this.pendingOutcome);
       if (generation!==this.generation) return;

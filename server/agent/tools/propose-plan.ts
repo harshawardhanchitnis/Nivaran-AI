@@ -2,12 +2,15 @@ import { z } from 'zod';
 import type { ToolContext, ToolResult } from './types.js';
 import { indiaToday } from '../../ladder/dates.js';
 import { normaliseDate } from '../../../shared/normalise.js';
+import { basicComplaintMissingFields } from '../../../shared/draft-template.js';
 export const schema = z.object({ summary: z.string().min(1).max(3000), guidance_ids: z.array(z.string().min(1).max(100)).max(6) });
 const decisionSchema = z.object({ outcome: z.literal('ladder'), step: z.number().int().min(0).max(3),
   reasons: z.array(z.unknown()), dates: z.record(z.string(), z.string()), notes: z.array(z.string()).default([]) });
 export async function run(input: z.infer<typeof schema>, context: ToolContext): Promise<ToolResult> {
   const decision = decisionSchema.safeParse(context.state.next_step);
   if (!decision.success) throw new Error('Run get_next_step first. A plan needs a code decision.');
+  if (context.state.next_step?.['canDraft'] === true && basicComplaintMissingFields(context.snapshot.facts).length)
+    throw new Error('Confirm the required complaint facts before proposing a plan.');
   if (!input.guidance_ids.length) throw new Error('The plan needs checked guidance.');
   const guidance = await context.searchGuidance('');
   const today = decision.data.dates['today'] ?? indiaToday();

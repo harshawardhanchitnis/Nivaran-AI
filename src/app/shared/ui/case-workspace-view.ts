@@ -137,7 +137,7 @@ type Tab = 'facts' | 'activity' | 'plan' | 'complaint';
             <div class="empty surface">
               <mat-icon aria-hidden="true">edit_note</mat-icon>
               <h2>Nothing drafted yet</h2>
-              <p class="muted">{{ plan()?.step === 0 ? 'Wait until the promised date. There is nothing to send yet.' : plan()?.step === 3 ? 'This step provides information only. Nivaran prepares no complaint.' : approved() ? 'Your plan is approved. Choose how to prepare the complaint below.' : 'The complaint is prepared only after you approve the plan.' }}</p>
+              <p class="muted">{{ plan()?.step === 0 ? 'Wait until the promised date. There is nothing to send yet.' : plan()?.step === 3 ? 'This step provides information only. Nivaran prepares no complaint.' : approved() ? plan()?.step === 2 ? 'Your plan is approved. Prepare the basic complaint below.' : 'Your plan is approved. Choose how to prepare the complaint below.' : 'The complaint is prepared only after you approve the plan.' }}</p>
               <button mat-stroked-button type="button" (click)="selectTab('plan')">Go to Plan</button>
             </div>
           }

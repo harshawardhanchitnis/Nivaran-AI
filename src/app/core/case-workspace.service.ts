@@ -3,6 +3,7 @@ import type {
   AgentAdvanceResponse,
   AgentStartResponse,
   AgentAnswerRequest,
+  AgentDraftMode,
   AgentDraftResponse,
   AgentDraftEditRequest,
   RecordOutcomeRequest,
@@ -38,6 +39,7 @@ export interface WorkspaceRows {
   guidance: GuidanceRow[];
   draft: DraftRow | null;
   sentComplaint: PlanRow | null;
+  filedHelpline: { plan: PlanRow; draft: DraftRow | null } | null;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -83,6 +85,7 @@ export class CaseWorkspaceService {
         .select('*')
         .eq('case_id', caseId)
         .order('started_at', { ascending: false })
+        .order('id', { ascending: false })
         .limit(1)
         .returns<AgentRunRow[]>(),
       client
@@ -115,7 +118,12 @@ export class CaseWorkspaceService {
       throw new Error('Could not load the latest facts. Your saved case is safe; try again.');
     const [documents, evidence, facts, runs, events, questions, plans, guidance, drafts] = results;
     const run = runs.data?.[0] ?? null;
-    const plan = (plans.data ?? []).find((plan) => plan.run_id === run?.id) ?? null;
+    const savedPlans = plans.data ?? [];
+    const savedDrafts = drafts.data ?? [];
+    const plan = savedPlans.find((plan) => plan.run_id === run?.id) ?? null;
+    const filedHelpline = savedPlans.find(
+      (plan) => plan.ladder_step === 2 && plan.sent_on && plan.approved_at && !plan.rejected_at,
+    );
     return {
       case: caseResult.data,
       documents: documents.data ?? [],
@@ -126,10 +134,13 @@ export class CaseWorkspaceService {
       questions: (questions.data ?? []).filter((question) => question.run_id === run?.id),
       plan,
       guidance: guidance.data ?? [],
-      sentComplaint: (plans.data ?? []).find(p => p.ladder_step === 1 && p.approved_at && !p.rejected_at && p.sent_on && (drafts.data ?? []).some(d => d.plan_id === p.id)) ?? null,
+      sentComplaint: savedPlans.find(p => p.ladder_step === 1 && p.approved_at && !p.rejected_at && p.sent_on && savedDrafts.some(d => d.plan_id === p.id)) ?? null,
+      filedHelpline: filedHelpline
+        ? { plan: filedHelpline, draft: savedDrafts.find(draft => draft.plan_id === filedHelpline.id) ?? null }
+        : null,
       draft:
         plan?.approved_at && !plan.rejected_at
-          ? ((drafts.data ?? []).find((draft) => draft.plan_id === plan.id) ?? null)
+          ? (savedDrafts.find((draft) => draft.plan_id === plan.id) ?? null)
           : null,
     };
   }
@@ -144,8 +155,22 @@ export class CaseWorkspaceService {
   answer(questionId: string, answer: AgentAnswerRequest['answer']): Promise<AgentAdvanceResponse> {
     return this.api.post('agent/answer', { questionId, answer });
   }
-  prepareDraft(planId: string, mode: 'model' | 'basic' = 'model'): Promise<AgentDraftResponse> {
-    return this.api.post('agent/draft', { planId, ...(mode === 'basic' ? { mode } : {}) });
+  prepareDraft(planId: string, mode?: AgentDraftMode): Promise<AgentDraftResponse> {
+    return this.api.post('agent/draft', { planId, ...(mode ? { mode } : {}) });
+  }
+  async trackHelpline(planId: string, update:
+    | { action: 'filed'; filedOn: string; docket: string }
+    | { action: 'resolved' | 'unresolved' },
+  ): Promise<void> {
+    await this.supabase.ensureSignedIn();
+    const { data, error } = await this.supabase.client.rpc('record_helpline_progress', {
+      p_plan_id: planId,
+      p_action: update.action,
+      p_filed_on: update.action === 'filed' ? update.filedOn : null,
+      p_docket: update.action === 'filed' ? update.docket : null,
+    });
+    if (error || !data)
+      throw new Error('Could not save the helpline update. Check the filing date or reload your case.');
   }
   markSent(planId: string, sentOn: string): Promise<SentPlanResult> {
     return this.api.post('agent/sent', { planId, sentOn });

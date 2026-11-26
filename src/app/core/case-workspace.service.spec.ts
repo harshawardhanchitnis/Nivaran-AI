@@ -92,6 +92,23 @@ describe('CaseWorkspaceService', () => {
     rows['plans'] = [{ id: 'plan', run_id: 'latest', approved_at: null }];
     expect((await service.load('case')).draft).toBeNull();
   });
+  it.each(['plan_ready', 'resolved'])('retains the filed NCH record separately from the current %s run', async status => {
+    rows['cases'] = [{ id: 'case', status }];
+    const filed = { id: 'nch', run_id: 'earlier', ladder_step: 2, approved_at: '2026-10-02',
+      sent_on: '2026-10-03', helpline_docket: 'NCH-EXAMPLE' };
+    rows['plans'] = [
+      ...(status === 'plan_ready' ? [{ id: 'step-three', run_id: 'latest', ladder_step: 3 }] : []),
+      { ...filed, id: 'unfiled', sent_on: null }, filed,
+    ];
+    const latest = { id: 'latest-nch-draft', plan_id: 'nch', version: 2 };
+    rows['drafts'] = [{ id: 'unrelated', plan_id: 'other', version: 5 }, latest,
+      { id: 'original-nch-draft', plan_id: 'nch', version: 1 }];
+    const data = await service.load('case');
+    expect(data.filedHelpline).toEqual({ plan: filed, draft: latest });
+    expect(data.draft).toBeNull();
+    expect(data.plan?.id ?? null).toBe(status === 'plan_ready' ? 'step-three' : null);
+  });
+
   it('routes generation and versioned edits through ApiService', async () => {
     post.mockResolvedValue({ draft: { id: 'draft' } });
     await service.prepareDraft('plan');

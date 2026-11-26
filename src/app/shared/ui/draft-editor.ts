@@ -6,11 +6,15 @@ import {
   input,
   output,
   signal,
+  afterRenderEffect,
+  viewChild,
+  type ElementRef,
 } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import type { DraftRow } from '@shared/database';
+import type { DraftRewrite } from '@shared/api';
 import type { DraftRenderContext } from '@shared/draft-render';
 import type { DraftFlag } from '@shared/draft-lint';
 import { baseDraftFlags, draftPresentation, draftStatements } from '../../core/workspace-draft';
@@ -21,9 +25,21 @@ import { ComplaintDraft } from './complaint-draft';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (draft().lint['generationKind'] === 'code_basic') {
-      <p class="surface controls" role="note">Basic complaint assembled by code from your approved facts. No AI wording was generated.</p>
+      <p class="surface controls" role="note">The original complaint was assembled from your approved facts without a model call.</p>
     }
     <p class="save-state no-print" role="status">{{ unsaved() ? 'You have unsaved edits.' : 'Showing saved version ' + draft().version + '.' }} {{ flags().length }} value flags to review.</p>
+    @if (draft().kind === 'helpline') {
+      <section class="controls surface helpline-tools" aria-label="National Consumer Helpline filing">
+        <h2>File with the National Consumer Helpline</h2>
+        <p>Submit the grievance yourself at the <a href="https://consumerhelpline.gov.in/public/" target="_blank" rel="noopener">official NCH portal</a> or call <a href="tel:1915">1915</a>.</p>
+        <div class="actions no-print">
+          @for (section of copySections(); track section.label) {
+            <button mat-stroked-button type="button" (click)="sectionCopyRequested.emit(section)">{{ 'Copy ' + section.label }}</button>
+          }
+        </div>
+        <div class="no-print" role="status">{{ sectionCopyMessage() }}</div>
+      </section>
+    }
     <div class="review-layout">
     <app-complaint-draft [segments]="presentation().segments" />
     <section class="controls surface no-print" aria-labelledby="draft-edit-title">
@@ -33,7 +49,39 @@ import { ComplaintDraft } from './complaint-draft';
         do not prevent you from saving or copying.
       </p>
       <label for="complaint-text">Complaint text</label>
-      <textarea id="complaint-text" rows="12" [formControl]="editor" maxlength="20000"></textarea>
+      <textarea #complaintText id="complaint-text" rows="12" [formControl]="editor" [readOnly]="busy()" maxlength="20000"></textarea>
+      @if (rewriteAvailable() && !rewrite()) {
+        <div class="actions">
+          <button mat-stroked-button type="button" [disabled]="busy() || unsaved()" (click)="rewriteRequested.emit()">
+            Suggest AI wording
+          </button>
+        </div>
+        @if (unsaved()) {
+          <p>AI suggestions are paused while you have unsaved edits.</p>
+          <button mat-button type="button" [disabled]="busy()" (click)="revertEdits(); complaintText.focus()">Revert unsaved edits</button>
+        }
+      }
+      @if (rewriteMessage(); as message) {
+        <p role="status">{{ message }}</p>
+      }
+      @if (rewrite(); as suggestion) {
+        @if (suggestion.draftId === draft().id) {
+          <section aria-labelledby="draft-suggestion-title" class="suggestion">
+            <h3 #suggestionTitle id="draft-suggestion-title" tabindex="-1">Suggested AI wording</h3>
+            <p class="muted">{{ suggestion.modelId }}</p>
+            <p>Review the wording before using it. Your saved complaint stays available until you save changes.</p>
+            <p class="suggestion-text">{{ suggestion.text }}</p>
+            @if (unsaved()) {
+              <p>Save your current edits or discard this suggestion to keep working.</p>
+            }
+            <div class="actions">
+              <button mat-stroked-button type="button" [disabled]="unsaved() || busy()"
+                (click)="useRewrite(suggestion); complaintText.focus()">Use in editor</button>
+              <button mat-button type="button" (click)="rewriteClosed.emit(); complaintText.focus()">Discard suggestion</button>
+            </div>
+          </section>
+        }
+      }
       <p class="muted">
         {{ practice() ? 'Practice edits stay only in this page and disappear when you leave or restart.' : 'Edited complaint text is saved to your case.' }} Use the private fields below for your contact details.
       </p>
@@ -113,6 +161,15 @@ import { ComplaintDraft } from './complaint-draft';
     textarea {
       resize: vertical;
     }
+    .suggestion {
+      display: grid;
+      gap: 8px;
+      min-width: 0;
+      padding: 12px;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-sm);
+    }
+    .suggestion-text { white-space: pre-wrap; overflow-wrap: anywhere; }
     .actions,
     .flag-row {
       display: flex;
@@ -143,6 +200,14 @@ export class DraftEditor {
   readonly draft = input.required<DraftRow>();
   readonly context = input.required<DraftRenderContext>();
   readonly busy = input(false);
+  readonly rewrite = input<DraftRewrite | null>(null);
+  readonly rewriteAvailable = input(false);
+  readonly rewriteMessage = input<string | null>(null);
+  readonly sectionCopyMessage = input<string | null>(null);
+  readonly rewriteRequested = output<void>();
+  readonly sectionCopyRequested = output<{ label: string; text: string }>();
+  private readonly suggestionTitle = viewChild<ElementRef<HTMLHeadingElement>>('suggestionTitle');
+  readonly rewriteClosed = output<void>();
   readonly saveRequested = output<{ text: string; userStatements: string[] }>();
   readonly copyRequested = output<string>();
   readonly printRequested = output<void>();
@@ -172,10 +237,20 @@ export class DraftEditor {
       this.statements(),
     );
   });
+  protected readonly copySections = computed(() => {
+    const text = this.presentation().text;
+    const sections = [...text.matchAll(/^(Case details|Problem|Requested remedy|Evidence)\s*\n([\s\S]+?)(?=\n\n(?:Case details|Problem|Requested remedy|Evidence)\s*\n|(?![\s\S]))/gm)];
+    return sections.filter(([, label]) => label !== 'Evidence')
+      .map(([, label, body]) => ({ label: label!.toLowerCase(), text: body!.trim() }))
+      .filter((section) => section.text.length);
+  });
   protected readonly flags = computed(() =>
     baseDraftFlags(this.draft(), this.editedText(), this.context(), this.statements()),
   );
   constructor() {
+    afterRenderEffect(() => {
+      this.suggestionTitle()?.nativeElement.focus();
+    });
     let previousDraft: string | undefined;
     let previousPlan: string | undefined;
     effect(() => {
@@ -191,12 +266,25 @@ export class DraftEditor {
       }
     });
   }
+  protected revertEdits(): void {
+    this.editor.setValue(this.draft().rendered_md ?? '');
+    this.statements.set(draftStatements(this.draft()));
+  }
+
+  protected useRewrite(suggestion: DraftRewrite): void {
+    if (this.unsaved() || this.busy() || this.draft().id !== suggestion.draftId) return;
+    this.editor.setValue(suggestion.text);
+    this.rewriteClosed.emit();
+  }
+
   protected keep(flag: DraftFlag): void {
+    if (this.busy()) return;
     this.statements.update((values) => [...new Set([...values, flag.text])].slice(0, 50));
     const text = this.editor.value;
     this.editor.setValue(text.slice(0, flag.end) + ' [your statement]' + text.slice(flag.end));
   }
   protected remove(flag: DraftFlag): void {
+    if (this.busy()) return;
     const text = this.editor.value;
     this.editor.setValue(text.slice(0, flag.start) + text.slice(flag.end));
   }
